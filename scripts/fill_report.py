@@ -121,6 +121,14 @@ def _to_float(value: str, default: float = 0.0) -> float:
         return default
 
 
+def _format_thousands(value: str) -> str:
+    """정수 문자열에 천 단위 구분 쉼표를 붙인다. 정수로 해석되지 않으면 원본 그대로 둔다."""
+    try:
+        return f"{int(value.replace(',', '').strip()):,}"
+    except (ValueError, AttributeError):
+        return value
+
+
 def set_paragraph_text(paragraph, text: str) -> None:
     """기존 Run의 서식(첫 Run 기준)을 유지하면서 문단 텍스트만 교체한다."""
     runs = paragraph.runs
@@ -464,10 +472,10 @@ def fill_report(template_path: str, data: dict, output_path: str, ym: str | None
             for i, row in enumerate(part, start=1):
                 trow = refreshed.rows[i]
                 set_cell_text(trow.cells[0], row["FTA_NAME"])
-                set_cell_text(trow.cells[1], row["PRODUCT_COUNT"])
-                set_cell_text(trow.cells[2], row["COO_Y_COUNT"])
-                set_cell_text(trow.cells[3], row["COO_N_COUNT"])
-                set_cell_text(trow.cells[4], row["COO_ERR_COUNT"])
+                set_cell_text(trow.cells[1], _format_thousands(row["PRODUCT_COUNT"]))
+                set_cell_text(trow.cells[2], _format_thousands(row["COO_Y_COUNT"]))
+                set_cell_text(trow.cells[3], _format_thousands(row["COO_N_COUNT"]))
+                set_cell_text(trow.cells[4], _format_thousands(row["COO_ERR_COUNT"]))
                 set_cell_text(trow.cells[5], row["COO_Y_RATIO"])
         if remaining:
             log.warning("FTA 표 공간이 부족해 %d개 협정을 채우지 못했습니다: %s", len(remaining), template_path)
