@@ -274,6 +274,48 @@ TITLE_QUARTER_RE = re.compile(r"^(\d{4})년\s*\d분기\s*\(\s*(\d{4})년\s*(\d{1
 DOT_DATE_RE = re.compile(r"^\d{4}\.\d{1,2}\.\d{1,2}$")
 KOR_DATE_RE = re.compile(r"^(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일$")
 
+# 2페이지 안내문처럼 "보고서 날짜: YYYY년 MM월 DD일"이 긴 문단 안에 섞여 있어 문단 전체가
+# KOR_DATE_RE와 매치되지 않는 경우를 위한, 라벨 뒤에 바로 이어지는 날짜 값만 골라내는 패턴.
+# "계약 체결일: ..."은 건드리지 않는다 (CLAUDE.md: "체결일: 변경하지 말 것").
+LABEL_DATE_VALUE_RE = re.compile(r"^:\s*\d{4}년\s*\d{1,2}월\s*\d{1,2}일")
+
+
+def fix_inline_label_date(paragraph, label: str, new_value: str) -> int:
+    """문단 내 label 텍스트를 가진 Run 바로 뒤에 이어지는 ': YYYY년 MM월 DD일' 값을
+    new_value로 교체한다. 그 값이 여러 Run으로 쪼개져 있어도 처리하며, 한 문단에
+    라벨이 여러 번 나오면 전부 교체한다. 몇 개를 바꿨는지 반환한다."""
+    runs = paragraph.runs
+    replaced = 0
+    i = 0
+    while i < len(runs):
+        if runs[i].text.strip() != label:
+            i += 1
+            continue
+        j = i + 1
+        acc = ""
+        matched = False
+        while j < len(runs) and len(acc) < 60:
+            acc += runs[j].text
+            m = LABEL_DATE_VALUE_RE.match(acc)
+            if m:
+                remainder = acc[m.end():]
+                if j == i + 1:
+                    runs[i + 1].text = f": {new_value}{remainder}"
+                else:
+                    runs[i + 1].text = f": {new_value}"
+                    for k in range(i + 2, j):
+                        runs[k].text = ""
+                    runs[j].text = remainder
+                replaced += 1
+                matched = True
+                i = j
+                break
+            j += 1
+        if not matched:
+            log.warning("'%s' 라벨 뒤 날짜 값 패턴을 찾지 못했습니다 (문단 일부: %r)", label, acc[:40])
+        i += 1
+    return replaced
+
 
 def _title_month_text(ym: str) -> str:
     """월간보고서 표지 문구: 보고서 파일명의 년월 (전월 매출)."""
@@ -317,6 +359,8 @@ def fix_report_date_placeholders(prs, ym: str) -> None:
                         set_paragraph_text(para, dot_text)
                     elif KOR_DATE_RE.match(text):
                         set_paragraph_text(para, kor_text)
+                    elif "보고서 날짜" in text:
+                        fix_inline_label_date(para, "보고서 날짜", kor_text)
                 except Exception:
                     log.exception("보고서 날짜 문구 교체 중 오류 발생 (%r)", text)
 
