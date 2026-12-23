@@ -11,6 +11,7 @@ PPT Report Data Auto-Filler
 from __future__ import annotations
 
 import copy
+import datetime
 import glob
 import logging
 import os
@@ -119,17 +120,21 @@ def _to_float(value: str, default: float = 0.0) -> float:
         return default
 
 
-def set_cell_text(cell, text: str) -> None:
-    """기존 Run의 서식을 유지하면서 셀 텍스트만 교체한다."""
-    tf = cell.text_frame
-    p0 = tf.paragraphs[0]
-    runs = p0.runs
+def set_paragraph_text(paragraph, text: str) -> None:
+    """기존 Run의 서식(첫 Run 기준)을 유지하면서 문단 텍스트만 교체한다."""
+    runs = paragraph.runs
     if runs:
         runs[0].text = text
         for r in runs[1:]:
             r._r.getparent().remove(r._r)
     else:
-        p0.text = text
+        paragraph.text = text
+
+
+def set_cell_text(cell, text: str) -> None:
+    """기존 Run의 서식을 유지하면서 셀 텍스트만 교체한다."""
+    tf = cell.text_frame
+    set_paragraph_text(tf.paragraphs[0], text)
     for extra_p in tf.paragraphs[1:]:
         extra_p._p.getparent().remove(extra_p._p)
 
@@ -225,7 +230,51 @@ def map_error_categories(errors: list[dict]) -> dict[str, float]:
     return totals
 
 
-def fill_report(template_path: str, data: dict, output_path: str) -> None:
+# 표지(슬라이드1)의 "YYYY년 MM월 (YYYY년 MM월 매출)" 문구, 그리고 표지/2페이지의
+# "YYYY.MM.DD" / "YYYY년 MM월 DD일" 형태의 보고서 작성일 문구를 찾아 교체하기 위한 패턴.
+# 템플릿을 다른 고객사/월로 복제할 때 이 문구들이 이전 달 값 그대로 남아있는 경우가 있어
+# 데이터 파일명(YYYYMM)과 오늘 날짜를 기준으로 항상 올바른 값으로 맞춘다.
+TITLE_MONTH_RE = re.compile(r"^(\d{4})년\s*(\d{1,2})월\s*\(\s*(\d{4})년\s*(\d{1,2})월\s*매출\s*\)$")
+DOT_DATE_RE = re.compile(r"^\d{4}\.\d{1,2}\.\d{1,2}$")
+KOR_DATE_RE = re.compile(r"^(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일$")
+
+
+def _title_month_text(ym: str) -> str:
+    year, month = int(ym[:4]), int(ym[4:6])
+    if month == 1:
+        sales_year, sales_month = year - 1, 12
+    else:
+        sales_year, sales_month = year, month - 1
+    return f"{year}년 {month:02d}월 ({sales_year}년 {sales_month:02d}월 매출)"
+
+
+def fix_report_date_placeholders(prs, ym: str) -> None:
+    """표지/2페이지의 보고서 대상월·작성일 문구를 데이터 파일명과 오늘 날짜 기준으로 맞춘다."""
+    title_text = _title_month_text(ym)
+    today = datetime.date.today()
+    dot_text = f"{today.year}.{today.month:02d}.{today.day:02d}"
+    kor_text = f"{today.year}년 {today.month:02d}월 {today.day:02d}일"
+
+    for slide in prs.slides:
+        for shape in slide.shapes:
+            if not shape.has_text_frame:
+                continue
+            for para in shape.text_frame.paragraphs:
+                text = "".join(r.text for r in para.runs).strip()
+                if not text:
+                    continue
+                try:
+                    if TITLE_MONTH_RE.match(text):
+                        set_paragraph_text(para, title_text)
+                    elif DOT_DATE_RE.match(text):
+                        set_paragraph_text(para, dot_text)
+                    elif KOR_DATE_RE.match(text):
+                        set_paragraph_text(para, kor_text)
+                except Exception:
+                    log.exception("보고서 날짜 문구 교체 중 오류 발생 (%r)", text)
+
+
+def fill_report(template_path: str, data: dict, output_path: str, ym: str | None = None) -> None:
     prs = Presentation(template_path)
 
     all_tables = list(iter_all_tables(prs))
@@ -372,6 +421,13 @@ def fill_report(template_path: str, data: dict, output_path: str) -> None:
     except Exception:
         log.exception("협력사별 원산지확인서 수취/미수취 자재 내역 처리 중 오류 발생: %s", template_path)
 
+    # ---- 표지/2페이지의 보고서 대상월·작성일 문구 ----
+    if ym:
+        try:
+            fix_report_date_placeholders(prs, ym)
+        except Exception:
+            log.exception("보고서 대상월/작성일 문구 처리 중 오류 발생: %s", template_path)
+
     prs.save(output_path)
     log.info("저장 완료: %s", output_path)
 
@@ -416,7 +472,7 @@ def main() -> None:
             continue
 
         try:
-            fill_report(report_path, data, report_path)
+            fill_report(report_path, data, report_path, ym=ym)
         except Exception:
             log.exception("보고서 채우기 실패: %s -> %s", data_path, report_path)
 
