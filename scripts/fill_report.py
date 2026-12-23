@@ -248,6 +248,41 @@ def ensure_data_rows(table, needed: int) -> None:
             tbl_elem.remove(last_tr)
 
 
+def normalize_column_fonts(table) -> None:
+    """표의 각 열에서, 글꼴 크기가 지정되지 않은 셀의 서식을 같은 열의 정상 서식 셀로 맞춘다.
+
+    원본 템플릿의 일부 셀이 처음부터 완전히 비어 있으면(Run 자체가 없음), 거기에 텍스트를
+    채울 때 만들어지는 새 Run에는 sz(글꼴 크기)가 지정되지 않아 표 기본 테마 크기로 훨씬
+    크게 렌더링된다 (예: HS CODE 열의 일부 행만 비정상적으로 큰 글씨로 보이는 문제).
+    헤더 행은 제외하고 데이터 행만 대상으로 한다.
+    """
+    rows = list(table.rows)
+    if len(rows) < 2:
+        return
+    for col in range(len(table.columns)):
+        reference_rPr = None
+        for row in rows[1:]:
+            runs = row.cells[col].text_frame.paragraphs[0].runs
+            if runs and runs[0].font.size is not None:
+                rPr = runs[0]._r.find(qn("a:rPr"))
+                if rPr is not None:
+                    reference_rPr = rPr
+                    break
+        if reference_rPr is None:
+            continue
+        for row in rows[1:]:
+            runs = row.cells[col].text_frame.paragraphs[0].runs
+            if not runs or runs[0].font.size is not None:
+                continue
+            r_elem = runs[0]._r
+            old_rPr = r_elem.find(qn("a:rPr"))
+            new_rPr = copy.deepcopy(reference_rPr)
+            if old_rPr is not None:
+                r_elem.replace(old_rPr, new_rPr)
+            else:
+                r_elem.insert(0, new_rPr)
+
+
 RAW_MATERIAL_PRICE_MESSAGES = (
     "소요량 또는 금액이 0 인 것이 존재합니다.",
     "2026년 월 월간 보고서 송부 드립니다.",
@@ -401,6 +436,7 @@ def fill_report(template_path: str, data: dict, output_path: str, ym: str | None
             set_cell_text(row.cells[0], name)
             set_cell_text(row.cells[1], cnt)
             set_cell_text(row.cells[2], ratio)
+        normalize_column_fonts(table1)
 
         table2_rows = [
             ("세번변경기준 미충족", s["CTC_NO_COUNT"], s["CTC_NO_RATIO"]),
@@ -413,6 +449,7 @@ def fill_report(template_path: str, data: dict, output_path: str, ym: str | None
             set_cell_text(row.cells[0], name)
             set_cell_text(row.cells[1], cnt)
             set_cell_text(row.cells[2], ratio)
+        normalize_column_fonts(table2)
 
         chart1 = find_chart(all_charts, ("FTA 원산지 판정 현황",), ("역내산율", "역외산율", "판정실패"))
         chart2 = find_chart(all_charts, ("비역내산 판정 상세",), ("세번변경기준", "부가가치기준", "조합기준"))
@@ -477,6 +514,7 @@ def fill_report(template_path: str, data: dict, output_path: str, ym: str | None
                 set_cell_text(trow.cells[3], _format_thousands(row["COO_N_COUNT"]))
                 set_cell_text(trow.cells[4], _format_thousands(row["COO_ERR_COUNT"]))
                 set_cell_text(trow.cells[5], row["COO_Y_RATIO"])
+            normalize_column_fonts(refreshed)
         if remaining:
             log.warning("FTA 표 공간이 부족해 %d개 협정을 채우지 못했습니다: %s", len(remaining), template_path)
     except Exception:
@@ -500,6 +538,7 @@ def fill_report(template_path: str, data: dict, output_path: str, ym: str | None
             set_cell_text(trow.cells[5], row["NOT_COUNT"])
             set_cell_text(trow.cells[6], row["COO_RATIO"])
             set_cell_text(trow.cells[7], row["PO_AMOUNT"])
+        normalize_column_fonts(table7)
     except Exception:
         log.exception("협력사별 원산지확인서 수취 현황 처리 중 오류 발생: %s", template_path)
 
@@ -519,6 +558,7 @@ def fill_report(template_path: str, data: dict, output_path: str, ym: str | None
             set_cell_text(trow.cells[3], row["UNIT_PRICE"])
             set_cell_text(trow.cells[4], row["PO_AMOUNT"])
             set_cell_text(trow.cells[5], row["COO_N"])
+        normalize_column_fonts(table8)
     except Exception:
         log.exception("협력사별 원산지확인서 수취/미수취 자재 내역 처리 중 오류 발생: %s", template_path)
 
