@@ -19,6 +19,7 @@ import re
 
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
+from pptx.oxml.ns import qn
 
 logging.basicConfig(
     level=logging.INFO,
@@ -192,6 +193,37 @@ def find_chart(charts, title_candidates: tuple[str, ...], category_candidates: t
     return None
 
 
+def set_literal_percentage_labels(chart, label_texts: list[str]) -> None:
+    """도넛 차트 각 포인트의 '백분율' 필드(PowerPoint가 값/전체합으로 자동 재계산)를
+    표에 적는 것과 동일한 리터럴 비율 문자열로 바꿔치기한다.
+
+    원본 비율의 합이 정확히 100이 아닌 경우(반올림 등으로 흔함) 차트가 자체 계산한
+    상대 비율과 표에 적힌 비율이 서로 미세하게 달라 보이는 문제를 막기 위함이다.
+    label_texts는 chart.replace_data()에 넘긴 categories와 같은 순서로 전달한다.
+    """
+    chart_space = chart._chartSpace
+    for dLbl in chart_space.findall(".//" + qn("c:dLbl")):
+        idx_el = dLbl.find(qn("c:idx"))
+        if idx_el is None:
+            continue
+        idx = int(idx_el.get("val"))
+        if idx >= len(label_texts):
+            continue
+        text = f"{label_texts[idx]}%"
+        for fld in dLbl.findall(".//" + qn("a:fld") + "[@type='PERCENTAGE']"):
+            parent = fld.getparent()
+            pos = list(parent).index(fld)
+            rPr = fld.find(qn("a:rPr"))
+            run = parent.makeelement(qn("a:r"), {})
+            if rPr is not None:
+                run.append(copy.deepcopy(rPr))
+            t = run.makeelement(qn("a:t"), {})
+            t.text = text
+            run.append(t)
+            parent.insert(pos, run)
+            parent.remove(fld)
+
+
 def ensure_data_rows(table, needed: int) -> None:
     """표의 데이터 행(헤더 제외) 수를 needed 개로 맞춘다 (마지막 행을 복제/삭제)."""
     current = len(table.rows) - 1
@@ -328,6 +360,7 @@ def fill_report(template_path: str, data: dict, output_path: str, ym: str | None
             _to_float(s["COO_ERROR_RATIO"]) / 100,
         ))
         chart1.replace_data(cd1)
+        set_literal_percentage_labels(chart1, [s["COO_Y_RATIO"], s["COO_N_RATIO"], s["COO_ERROR_RATIO"]])
 
         cd2 = CategoryChartData()
         cd2.categories = ["세번변경기준", "부가가치기준", "조합기준"]
@@ -337,6 +370,7 @@ def fill_report(template_path: str, data: dict, output_path: str, ym: str | None
             _to_float(s["COMBINE_NO_RATIO"]) / 100,
         ))
         chart2.replace_data(cd2)
+        set_literal_percentage_labels(chart2, [s["CTC_NO_RATIO"], s["RVC_NO_RATIO"], s["COMBINE_NO_RATIO"]])
     except Exception:
         log.exception("원산지 판정 및 비역내산 판정 상세 처리 중 오류 발생: %s", template_path)
 
