@@ -243,6 +243,8 @@ def ensure_data_rows(table, needed: int) -> None:
 RAW_MATERIAL_PRICE_MESSAGES = (
     "소요량 또는 금액이 0 인 것이 존재합니다.",
     "2026년 월 월간 보고서 송부 드립니다.",
+    "재료비가 존재하지 않는 자재 포함 되어있습니다.",
+    "재료비가 존재하지 않는 자재 포함되어있습니다.",
 )
 
 
@@ -262,16 +264,19 @@ def map_error_categories(errors: list[dict]) -> dict[str, float]:
     return totals
 
 
-# 표지(슬라이드1)의 "YYYY년 MM월 (YYYY년 MM월 매출)" 문구, 그리고 표지/2페이지의
+# 표지(슬라이드1)의 "YYYY년 MM월 (YYYY년 MM월 매출)"(월간보고서) 또는
+# "YYYY년 N분기 (YYYY년 MM월 매출)"(분기보고서) 문구, 그리고 표지/2페이지의
 # "YYYY.MM.DD" / "YYYY년 MM월 DD일" 형태의 보고서 작성일 문구를 찾아 교체하기 위한 패턴.
 # 템플릿을 다른 고객사/월로 복제할 때 이 문구들이 이전 달 값 그대로 남아있는 경우가 있어
 # 데이터 파일명(YYYYMM)과 오늘 날짜를 기준으로 항상 올바른 값으로 맞춘다.
 TITLE_MONTH_RE = re.compile(r"^(\d{4})년\s*(\d{1,2})월\s*\(\s*(\d{4})년\s*(\d{1,2})월\s*매출\s*\)$")
+TITLE_QUARTER_RE = re.compile(r"^(\d{4})년\s*\d분기\s*\(\s*(\d{4})년\s*(\d{1,2})월\s*매출\s*\)$")
 DOT_DATE_RE = re.compile(r"^\d{4}\.\d{1,2}\.\d{1,2}$")
 KOR_DATE_RE = re.compile(r"^(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일$")
 
 
 def _title_month_text(ym: str) -> str:
+    """월간보고서 표지 문구: 보고서 파일명의 년월 (전월 매출)."""
     year, month = int(ym[:4]), int(ym[4:6])
     if month == 1:
         sales_year, sales_month = year - 1, 12
@@ -280,9 +285,17 @@ def _title_month_text(ym: str) -> str:
     return f"{year}년 {month:02d}월 ({sales_year}년 {sales_month:02d}월 매출)"
 
 
+def _title_quarter_text(ym: str) -> str:
+    """분기보고서 표지 문구: 보고서 파일명의 년월에 해당하는 분기 (보고서 파일명의 년월 매출)."""
+    year, month = int(ym[:4]), int(ym[4:6])
+    quarter = (month - 1) // 3 + 1
+    return f"{year}년 {quarter}분기 ({year}년 {month:02d}월 매출)"
+
+
 def fix_report_date_placeholders(prs, ym: str) -> None:
-    """표지/2페이지의 보고서 대상월·작성일 문구를 데이터 파일명과 오늘 날짜 기준으로 맞춘다."""
-    title_text = _title_month_text(ym)
+    """표지/2페이지의 보고서 대상월(또는 분기)·작성일 문구를 데이터 파일명과 오늘 날짜 기준으로 맞춘다."""
+    month_title_text = _title_month_text(ym)
+    quarter_title_text = _title_quarter_text(ym)
     today = datetime.date.today()
     dot_text = f"{today.year}.{today.month:02d}.{today.day:02d}"
     kor_text = f"{today.year}년 {today.month:02d}월 {today.day:02d}일"
@@ -296,8 +309,10 @@ def fix_report_date_placeholders(prs, ym: str) -> None:
                 if not text:
                     continue
                 try:
-                    if TITLE_MONTH_RE.match(text):
-                        set_paragraph_text(para, title_text)
+                    if TITLE_QUARTER_RE.match(text):
+                        set_paragraph_text(para, quarter_title_text)
+                    elif TITLE_MONTH_RE.match(text):
+                        set_paragraph_text(para, month_title_text)
                     elif DOT_DATE_RE.match(text):
                         set_paragraph_text(para, dot_text)
                     elif KOR_DATE_RE.match(text):
