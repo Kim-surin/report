@@ -203,6 +203,12 @@ def ensure_data_rows(table, needed: int) -> None:
             tbl_elem.remove(last_tr)
 
 
+RAW_MATERIAL_PRICE_MESSAGES = (
+    "소요량 또는 금액이 0 인 것이 존재합니다.",
+    "2026년 월 월간 보고서 송부 드립니다.",
+)
+
+
 def map_error_categories(errors: list[dict]) -> dict[str, float]:
     totals = {c: 0.0 for c in ERROR_CATEGORIES}
     for row in errors:
@@ -212,7 +218,7 @@ def map_error_categories(errors: list[dict]) -> dict[str, float]:
             totals["BOM 누락"] += cnt
         elif msg == "HS코드 누락":
             totals["HS코드 누락"] += cnt
-        elif msg == "소요량 또는 금액이 0 인 것이 존재합니다.":
+        elif msg in RAW_MATERIAL_PRICE_MESSAGES:
             totals["원재료 단가"] += cnt
         else:
             totals["기타"] += cnt
